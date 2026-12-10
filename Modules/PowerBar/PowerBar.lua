@@ -5,7 +5,6 @@ local IsValueAccessible = PitBull4.Compat.IsValueAccessible
 
 local EXAMPLE_VALUE = 0.6
 local PowerBarColor = _G.PowerBarColor
-local securecallfunction = _G.securecallfunction
 
 local PitBull4_PowerBar = PitBull4:NewModule("PowerBar")
 
@@ -21,15 +20,11 @@ PitBull4_PowerBar:SetDefaults({
 })
 
 local units_to_update = {}
-local type_to_token = {
-	"MANA", "RAGE", "FOCUS", "ENERGY", "CHI",
-	"RUNES", "RUNIC_POWER", "SOUL_SHARDS", "LUNAR_POWER",
-	"HOLY_POWER", "MAELSTROM", "INSANITY", "FURY", "PAIN"
-}
-local power_bar_atlas = {}
-for power_token, info in next, PowerBarColor do
-	if info.atlas then
-		power_bar_atlas[power_token] = info.atlas
+-- Blizzard maps numeric power IDs and their string tokens to the same color table.
+local token_by_color = {}
+for token, info in pairs(PowerBarColor) do
+	if type(token) == "string" then
+		token_by_color[info] = token
 	end
 end
 
@@ -159,47 +154,63 @@ function PitBull4_PowerBar:GetExampleValue(frame)
 end
 
 local function get_unit_power_type(unit)
-	return UnitPowerType(unit)
+	local power_type, token, r, g, b = UnitPowerType(unit)
+	if not IsValueAccessible(token) then
+		token = nil
+	end
+	if not IsValueAccessible(power_type) then
+		power_type = nil
+	end
+	return power_type, token, r, g, b
 end
 
 function PitBull4_PowerBar:GetColor(frame, value)
-	if PitBull4:IsInConfigMode() or (PitBull4.HasRestrictedUnitData and PitBull4:HasRestrictedUnitData()) then
+	if PitBull4:IsInConfigMode() then
 		return self:GetExampleColor(frame)
 	end
 
-	local unit = frame.best_unit or frame.unit
-	local power_type, power_token, r, g, b
-	if securecallfunction then
-		power_type, power_token, r, g, b = securecallfunction(get_unit_power_type, unit)
-	else
-		power_type, power_token, r, g, b = get_unit_power_type(unit)
-	end
-	local color = PitBull4.PowerColors[power_token]
+	local power_type, token, r, g, b = get_unit_power_type(frame.best_unit or frame.unit)
+	local info = PowerBarColor[token]
+	local colors = PitBull4.PowerColors
+	local color = token and colors[token]
 
 	if not color then
-		if not r then
-			color = PitBull4.PowerColors[type_to_token[power_type]] or PitBull4.PowerColors.MANA
-			r, g, b = color[1], color[2], color[3]
+		-- Some vehicles supply their own RGB instead of a recognized token.
+		r, g, b = to_safe_number(r), to_safe_number(g), to_safe_number(b)
+		if not (r and g and b) then
+			info = PowerBarColor[power_type] or info
+			if not info then
+				return nil
+			end
+			local fallback_token = token_by_color[info]
+			color = fallback_token and colors[fallback_token]
+			r, g, b = info.r, info.g, info.b
 		end
-	else
+	end
+	if color then
 		r, g, b = color[1], color[2], color[3]
 	end
 
-	return r, g, b, nil, nil, self:GetLayoutDB(frame).use_atlas and power_bar_atlas[power_token]
+	local atlas = self:GetLayoutDB(frame).use_atlas and info and info.atlas
+	return r, g, b, nil, nil, atlas
 end
+
 function PitBull4_PowerBar:GetExampleColor(frame)
 	return unpack(PitBull4.PowerColors.MANA)
 end
 
 function PitBull4_PowerBar:UNIT_POWER_FREQUENT(event, unit, power_type)
-	if not unit then return end
+	if not IsValueAccessible(unit) or type(unit) ~= "string" then return end
 	self:UpdateForUnitID(unit)
-	local _, power_token = UnitPowerType(unit)
+	local power_id, power_token = get_unit_power_type(unit)
+	if not power_token then
+		power_token = token_by_color[PowerBarColor[power_id]]
+	end
 	-- fix units that have a special power type but update as ENERGY
 	if not PowerBarColor[power_token] then
 		power_token = "ENERGY"
 	end
-	if power_token == power_type then
+	if not IsValueAccessible(power_type) or power_token == power_type then
 		units_to_update[unit] = true
 	end
 end
@@ -209,7 +220,7 @@ function PitBull4_PowerBar:PLAYER_ENTERING_WORLD()
 end
 
 function PitBull4_PowerBar:UNIT_DISPLAYPOWER(event, unit)
-	if type(unit) ~= "string" then
+	if not IsValueAccessible(unit) or type(unit) ~= "string" then
 		return
 	end
 	self:UpdateForUnitID(unit)

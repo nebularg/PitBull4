@@ -1,5 +1,11 @@
 # PitBull4 — Consolidated Changelog
 
+## 2026-12-10 — Primary power bar color in shapeshift forms
+
+- Fixed a live player bar that could turn Mana blue while continuing to spend and regenerate Energy in Cat Form. The bar now uses the readable primary resource for its color during combat restrictions. Bear Form uses Rage and caster form uses Mana according to the active profile.
+- Corrected the numeric power lookup when the client omits the resource token. It now uses Blizzard's per-client aliases for profile colors and optional power textures, including Energy at ID 3. Special resources can still supply their own RGB.
+- Reproduced both color errors in offline Lua tests and verified the fix with 13 client UI snapshots covering Classic Era, Forever, Burning Crusade, Mists, Retail, and archived Cataclysm. The in-game report was on Classic Era 1.15.9 build 71313. Live verification of the hotfix is pending.
+
 ## 2026-12-08 — Unified compatibility release candidate (v4.2.50 baseline)
 
 ### Action Targeting

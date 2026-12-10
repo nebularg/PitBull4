@@ -387,10 +387,21 @@ close(stable:GetValue(),0.8,'configuration uses example without querying opaque 
 equal(operations,0,'shared bar handler never formatted opaque values')
 
 local pe,ppb=addon_environment()
-local ps={current=60,maximum=100,type=0}
-pe.PowerBarColor={MANA={r=0,g=0,b=1}}
-ppb.PowerColors={MANA={0,0,1}}
-pe.UnitPowerType=function() return ps.type,'MANA' end
+local ps={current=60,maximum=100,type=0,token='MANA'}
+pe.PowerBarColor={
+    MANA={r=0,g=0,b=1}, RAGE={r=1,g=0,b=0}, FOCUS={r=1,g=0.5,b=0.25},
+    ENERGY={r=1,g=1,b=0,atlas='EnergyFill'}, FURY={r=0.8,g=0.3,b=1},
+}
+ppb.PowerColors={}
+for id, token in pairs({[0]='MANA',[1]='RAGE',[2]='FOCUS',[3]='ENERGY',[17]='FURY'}) do
+    local info=pe.PowerBarColor[token]
+    pe.PowerBarColor[id]=info
+    ppb.PowerColors[token]={info.r,info.g,info.b}
+end
+pe.UnitPowerType=function(unit)
+    ps.queried_unit=unit
+    return ps.type,ps.token,ps.r,ps.g,ps.b
+end
 pe.UnitPower=function() return ps.current end
 pe.UnitPowerMax=function() return ps.maximum end
 pe.UnitPowerPercent=function(_,power_type,_,curve) check(power_type==nil and curve~=nil,'native power percentage request');return opaque end
@@ -407,6 +418,51 @@ ppb.restricted=true
 pc,pm=power:GetRawValue(pf);equal(pc,opaque);equal(pm,opaque)
 equal(power:GetNativeValue(pf,true),opaque,'native power deficit')
 equal(operations,0,'power does not stringify opaque values')
+
+do
+    local function expect_color(label, expected, expected_atlas)
+        local r,g,b,_,_,atlas=power:GetColor(pf)
+        close(r,expected[1],label..' red')
+        close(g,expected[2],label..' green')
+        close(b,expected[3],label..' blue')
+        equal(atlas or nil,expected_atlas,label..' atlas')
+    end
+    power.layout.hide_no_mana=false
+    ps.type,ps.token=3,'ENERGY'
+    ppb.restricted=false
+    expect_color('cat outside combat',ppb.PowerColors.ENERGY)
+    ppb.restricted=true
+    expect_color('cat with restricted quantities',ppb.PowerColors.ENERGY)
+    ps.type,ps.token=1,'RAGE'
+    expect_color('bear while restricted',ppb.PowerColors.RAGE)
+    ps.type,ps.token=0,'MANA'
+    expect_color('caster while restricted',ppb.PowerColors.MANA)
+
+    local guard={__index=function(_,key) assert(key~=opaque,'opaque power lookup') end}
+    setmetatable(pe.PowerBarColor,guard)
+    setmetatable(ppb.PowerColors,guard)
+    ppb.PowerColors.ENERGY={0.9,0.8,0.1}
+    power.layout.use_atlas=true
+    ps.type,ps.token=3,opaque
+    pf.best_unit='vehicle'
+    expect_color('numeric Energy uses profile and atlas',ppb.PowerColors.ENERGY,'EnergyFill')
+    equal(ps.queried_unit,'vehicle','color uses the displayed unit')
+    pf.best_unit=nil
+    ps.type,ps.token=17,nil
+    expect_color('sparse numeric power ID',ppb.PowerColors.FURY)
+    ps.type,ps.token=opaque,'ENERGY'
+    expect_color('readable token with inaccessible ID',ppb.PowerColors.ENERGY,'EnergyFill')
+    ps.type,ps.token=3,'CUSTOM_VEHICLE'
+    ps.r,ps.g,ps.b=0,0.4,0.25
+    expect_color('explicit vehicle RGB',{0,0.4,0.25})
+    ps.g=opaque
+    expect_color('incomplete RGB uses numeric alias',ppb.PowerColors.ENERGY,'EnergyFill')
+    ps.type,ps.token,ps.r,ps.g,ps.b=opaque,opaque,opaque,opaque,opaque
+    equal(power:GetColor(pf),nil,'unidentified live power uses the neutral bar fallback')
+    power:UNIT_POWER_FREQUENT('UNIT_POWER_UPDATE','player',opaque)
+    ppb.config_mode=true
+    expect_color('configuration preview',ppb.PowerColors.MANA)
+end
 
 local ae,apb=addon_environment(2,0)
 ae.UnitClassBase=function() return 'DRUID',11 end
