@@ -238,7 +238,14 @@ end
 
 function hiders:player()
 	if ClassicExpansionAtLeast(LE_EXPANSION_CATACLYSM) then
-		track_frames(false, PlayerFrame, PlayerFrameAlternateManaBar or AlternatePowerBar)
+		track_frames(false, PlayerFrame)
+		if PlayerFrameAlternateManaBar then
+			-- Classic alternate mana callbacks read self:GetParent().unit.
+			-- Keep the native parent and suppress rendering/input instead.
+			track_frames(true, PlayerFrameAlternateManaBar)
+		else
+			track_frames(false, AlternatePowerBar)
+		end
 	else
 		track_frames(false, PlayerFrame)
 	end

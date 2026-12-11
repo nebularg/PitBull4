@@ -1,5 +1,11 @@
 # PitBull4 — Consolidated Changelog
 
+## 2026-12-11 — MoP Classic alternate mana bar login fix
+
+- Preserve the native parent of `PlayerFrameAlternateManaBar` when hiding Blizzard's player frame. Reuse reversible alpha and mouse suppression instead of moving the bar to the shared hidden frame.
+- Prevent the missing parent unit token in Blizzard's alternate mana callbacks, reported on MoP Classic 5.5.4 builds 70960 and 71317. Keep native events and vehicle unit references intact.
+- Extend offline HideBlizzard regression coverage for parent retention, mana queries, vehicle tokens and restoration. Live client validation remains pending.
+
 ## 2026-12-10 — Primary power bar color in shapeshift forms
 
 - Fixed a live player bar that could turn Mana blue while continuing to spend and regenerate Energy in Cat Form. The bar now uses the readable primary resource for its color during combat restrictions. Bear Form uses Rage and caster form uses Mana according to the active profile.

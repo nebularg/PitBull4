@@ -189,7 +189,7 @@ for _,c in ipairs({{"Era",true,0},{"TBC",true,1},{"Cata",true,3},{"Mists",true,4
     for _,v in ipairs(cases) do
         local f,label=e[v[2]],c[1].." "..v[2]
         m:SetOption(v[1],true)
-        if v[1]=="runebar" and not c[2] then
+        if (v[1]=="runebar" and not c[2]) or v[2]=="PlayerFrameAlternateManaBar" then
             check(f.parent==e.UIParent and f.alpha==0 and not f.mouse and f:IsShown(),label.." native-parent suppression")
         else check(not f:IsVisible() and f:IsShown(),label.." ancestor suppression") end
         retained(f)
@@ -199,6 +199,27 @@ for _,c in ipairs({{"Era",true,0},{"TBC",true,1},{"Cata",true,3},{"Mists",true,4
     end
     check(#notices==0,"no reload notices")
     local opts={m.options(m)}; for i=1,#opts,2 do check(opts[i]~="reloadui" and opts[i]~="sep","reload controls removed") end
+end
+-- Classic alternate mana must retain the native parent through login and toggles.
+do
+    local m,e,make,leave=fixture(true,4,{player=true})
+    e.PlayerFrame=make(e.UIParent); e.PlayerFrame.unit="player"
+    local f=make(e.PlayerFrame); e.PlayerFrameAlternateManaBar=f
+    f.alpha=0.7
+    local function max_power(unit,index)
+        assert(unit=="player" or unit=="vehicle","invalid unit token")
+        assert(index==0); return 60000
+    end
+    m:OnEnable()
+    check(f:GetParent()==e.PlayerFrame and not f:IsVisible(),"Mists mana parent preserved at login")
+    check(max_power(f:GetParent().unit,0)==60000,"Mists login mana query succeeds")
+    e.PlayerFrame.unit="vehicle"
+    check(max_power(f:GetParent().unit,0)==60000,"Mists vehicle unit retained")
+    e.PlayerFrame.unit="player"
+    m:SetOption("player",false)
+    check(f:GetParent()==e.PlayerFrame and f:IsVisible() and f.alpha==0.7 and f.mouse,"Mists mana restores without reload")
+    m:SetOption("player",true); e.combat=true; m:OnDisable(); leave()
+    check(f:GetParent()==e.PlayerFrame and f:IsVisible() and f.alpha==0.7 and f.mouse,"Mists mana deferred restore")
 end
 for expansion=0,4 do
     local m=fixture(true,expansion,{player=true,runebar=true,party=true,raid=true,target=true,focus=true,
