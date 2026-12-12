@@ -2,11 +2,22 @@ local _G = _G
 local PitBull4 = _G.PitBull4
 local L = PitBull4.L
 
--- luacheck: globals ChatFontNormal ClickCastHeader GameTooltip_UnitColor GameTooltipTextLeft1 SecureButton_GetModifiedUnit
+-- luacheck: globals ChatFontNormal ClickCastHeader SecureButton_GetModifiedUnit
 
 local DEBUG = PitBull4.DEBUG
 local expect = PitBull4.expect
+local SafeGUID = PitBull4.Utils.SafeGUID
+local SafeEqual = PitBull4.Utils.SafeEqual
+local IsValueAccessible = PitBull4.Utils.IsValueAccessible
+local FrameHasUnit = PitBull4.Utils.FrameHasUnit
 local frames_to_anchor = PitBull4.frames_to_anchor
+
+local protected_identity_serial = 0
+
+local function NewProtectedIdentityToken(unit)
+	protected_identity_serial = protected_identity_serial + 1
+	return ("PitBull4:ProtectedUnit:%s:%d"):format(unit or "unknown", protected_identity_serial)
+end
 
 -- CONSTANTS ----------------------------------------------------------------
 
@@ -98,7 +109,7 @@ function PitBull4:MakeSingletonFrame(classification)
 
 	frame:RefreshLayout()
 
-	frame:UpdateGUID(UnitGUID(unit))
+	frame:UpdateGUID(UnitGUID(frame.unit or unit))
 
 	for frame_to_anchor, relative_to in pairs(frames_to_anchor) do
 		local relative_frame = PitBull4.Utils.GetRelativeFrame(relative_to)
@@ -253,13 +264,13 @@ function SingletonUnitFrame:PLAYER_REGEN_DISABLED()
 end
 
 function UnitFrame__scripts:OnEnter()
-	if self.guid then
+	if FrameHasUnit(self) then
 		local tooltip = self.classification_db.tooltip
 		if tooltip == "always" or (tooltip == "ooc" and not InCombatLockdown()) then
 			GameTooltip_SetDefaultAnchor(GameTooltip, self)
 			GameTooltip:SetUnit(self.unit)
-			local r, g, b = GameTooltip_UnitColor(self.unit)
-			GameTooltipTextLeft1:SetTextColor(r, g, b)
+			-- SetUnit owns unit-title coloring. Calling GameTooltip_UnitColor from
+			-- addon execution can inspect secret identity flags for compound units.
 		end
 	end
 
@@ -286,12 +297,19 @@ function UnitFrame__scripts:OnAttributeChanged(key, value)
 		-- the GUID or it hoses the update system.  So only update the GUID if
 		-- we're already visible if we're not then the unit watch will update it
 		-- normally.
-		if self:IsVisible() then
+		if self:IsVisible() and not self.soft_target_driver then
 			local guid = new_unit and UnitGUID(new_unit) or nil
-			if guid ~= self.guid then
+			local guid_is_accessible = IsValueAccessible(guid)
+			if not guid_is_accessible
+				or self.unit_identity_token ~= nil
+				or not SafeEqual(SafeGUID(guid), SafeGUID(self.guid)) then
 				self.unit = new_unit -- Make sure unit is set before updates happen.
 				updated = true
-				self:UpdateGUID(guid)
+				if guid_is_accessible then
+					self:UpdateGUID(guid)
+				else
+					self:UpdateGUID(guid, true)
+				end
 			end
 		end
 
@@ -334,7 +352,10 @@ function UnitFrame__scripts:OnAttributeChanged(key, value)
 			end
 		end
 
-		if not updated then
+		if self.soft_target_driver and self:IsVisible() then
+			-- Refresh after the unit indexes have been updated, even for the same GUID.
+			self:UpdateGUID(new_unit and UnitGUID(new_unit), true)
+		elseif not updated then
 			self:Update(false)
 		end
 	elseif key == "state-unitexists" then
@@ -348,10 +369,7 @@ end
 
 function UnitFrame__scripts:OnShow()
 	if self.unit then
-		local guid = UnitGUID(self.unit)
-		if self.is_wacky or guid ~= self.guid then
-			self:UpdateGUID(guid)
-		end
+		self:UpdateGUID(UnitGUID(self.unit))
 	end
 
 	self:SetAlpha(PitBull4:GetFinalFrameOpacity(self))
@@ -523,6 +541,9 @@ function UnitFrame:_RefreshLayout()
 		PitBull4:CallMethodOnModules("OnNewLayout", layout)
 	end
 
+	if self.is_singleton and self.singleton_active then
+		self:RefreshSoftTargetDriver()
+	end
 	self:SetClickThroughState(classification_db.click_through)
 
 	self:RefixSizeAndPosition()
@@ -585,7 +606,25 @@ SingletonUnitFrame.RefixSizeAndPosition = PitBull4:OutOfCombatWrapper(SingletonU
 --- Activate the unit frame.
 -- This handles UnitWatch and the custom StateDriver
 -- @usage frame:Activate()
+-- Use the same eligibility check as event registration and configuration.
+function SingletonUnitFrame:RefreshSoftTargetDriver()
+	if InCombatLockdown() then return end
+	local db = self.classification_db
+	local enabled = PitBull4.supports_soft_target_fallback and db and
+		db.enabled and db.unit == "target" and db.soft_target_fallback == true
+	if enabled and not self.soft_target_driver then
+		self.soft_target_driver = true
+		RegisterAttributeDriver(self, "unit", "[@target,exists] target; [@softenemy,exists] softenemy; target")
+	elseif not enabled and self.soft_target_driver then
+		UnregisterAttributeDriver(self, "unit")
+		self.soft_target_driver = nil
+		if db then self:ProxySetAttribute("unit", db.unit) end
+	end
+end
+
 function SingletonUnitFrame:Activate()
+	self.singleton_active = true
+	self:RefreshSoftTargetDriver()
 	RegisterUnitWatch(self, true)
 	RegisterAttributeDriver(self, "state-pb4visibility", "[petbattle] hide; default")
 end
@@ -595,6 +634,11 @@ SingletonUnitFrame.Activate = PitBull4:OutOfCombatWrapper(SingletonUnitFrame.Act
 -- This handles UnitWatch and the custom StateDriver
 -- @usage frame:Deactivate()
 function SingletonUnitFrame:Deactivate()
+	self.singleton_active = nil
+	if self.soft_target_driver then
+		UnregisterAttributeDriver(self, "unit")
+		self.soft_target_driver = nil
+	end
 	UnregisterUnitWatch(self)
 	UnregisterAttributeDriver(self, "state-pb4visibility")
 	self:SetAttribute("state-pb4visibility", nil)
@@ -766,11 +810,11 @@ function UnitFrame:Update(same_guid, update_layout)
 	-- Update the unit if it changed, only applicable to singleton units,
 	-- member units don't have a configured unit but a unit_group and
 	-- the unit is set by the SecureGroupHeaderTemplate instead.
-	if self.is_singleton then
+	if self.is_singleton and not self.soft_target_driver then
 		self:ProxySetAttribute("unit",classification_db.unit)
 	end
 
-	if not self.guid and not self.force_show then
+	if not FrameHasUnit(self) and not self.force_show then
 		if self.populated then
 			self.populated = nil
 
@@ -806,18 +850,44 @@ end
 -- @usage frame:UpdateGUID(UnitGUID(frame.unit))
 -- @usage frame:UpdateGUID(UnitGUID(frame.unit), true)
 function UnitFrame:UpdateGUID(guid, update)
+	if not IsValueAccessible(guid) then
+		return self:UpdateProtectedUnit(update)
+	end
+
+	guid = SafeGUID(guid)
 	if DEBUG then
 		expect(guid, 'typeof', 'string;nil')
 	end
 
 	-- if the guids are the same, cut out, but don't if it's a wacky unit that has a guid.
-	if update ~= true and self.guid == guid and not (guid and self.is_wacky and not self.best_unit) then
+	local current_guid = SafeGUID(self.guid)
+	local had_protected_identity = self.unit_identity_token ~= nil
+	if update ~= true and not had_protected_identity and SafeEqual(current_guid, guid) and not (guid and self.is_wacky and not self.best_unit) then
 		return
 	end
-	local previousGUID = self.guid
+	local previousGUID = current_guid
+	self.unit_identity_token = nil
 	self.guid = guid
 	if update ~= false then
-		self:Update(previousGUID == guid)
+		self:Update(not had_protected_identity and SafeEqual(previousGUID, guid))
+	end
+end
+
+--- Mark a frame as populated without exposing or fabricating a Blizzard GUID.
+-- Blizzard deliberately returns secret GUIDs for non-player-controlled units
+-- on restricted maps. A local revision token keeps PitBull4's internal caches
+-- fresh while the real GUID remains nil and is never compared or indexed.
+function UnitFrame:UpdateProtectedUnit(update)
+	local force_new_identity = update == true
+	if self.unit_identity_token ~= nil and not force_new_identity then
+		return
+	end
+
+	self.guid = nil
+	self.unit_identity_token = NewProtectedIdentityToken(self.unit)
+
+	if update ~= false then
+		self:Update(false)
 	end
 end
 

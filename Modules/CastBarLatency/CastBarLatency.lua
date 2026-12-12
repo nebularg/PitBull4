@@ -1,6 +1,10 @@
 
 local PitBull4 = _G.PitBull4
+local C_Spell = PitBull4.Compat.Spell
 local L = PitBull4.L
+local SafeNumber = PitBull4.Utils.SafeNumber
+local IsValueAccessible = PitBull4.Utils.IsValueAccessible
+local canaccesstable = _G.canaccesstable
 local PitBull4_CastBar = PitBull4:GetModule("CastBar")
 
 -- CONSTANTS ----------------------------------------------------------------
@@ -14,6 +18,15 @@ local DEFAULT_QUEUE_TIME = 300
 
 local GetTime = _G.GetTime
 local GetSpellCooldown = C_Spell.GetSpellCooldown or _G.GetSpellCooldown -- XXX Classic
+
+local function get_frame_unit(frame)
+	return frame.best_unit or frame.unit
+end
+
+local function frame_represents_player(frame)
+	local unit = get_frame_unit(frame)
+	return unit == "player" or unit == "vehicle"
+end
 
 -----------------------------------------------------------------------------
 
@@ -42,6 +55,25 @@ local queue_time = DEFAULT_QUEUE_TIME
 local show_queue = true
 local show_gcd   = true
 
+local function get_safe_gcd_time(spell_id)
+	if not show_gcd or not IsValueAccessible(spell_id) or not spell_id or WOW_PROJECT_ID == WOW_PROJECT_MAINLINE then
+		return 0
+	end
+
+	local info, duration = GetSpellCooldown(spell_id)
+	if type(info) == "table" then
+		if canaccesstable and not canaccesstable(info) then return 0 end
+		duration = info.duration
+	end
+
+	duration = SafeNumber(duration)
+	if duration and duration > 0 and duration <= MAX_GCD_TIME then
+		return duration
+	end
+
+	return 0
+end
+
 -- Create a timer frame with an onupdate to ensure updates of our bar..
 local timerFrame = CreateFrame("Frame")
 timerFrame:Hide()
@@ -53,14 +85,12 @@ timerFrame:SetScript("OnUpdate", function()
 
 	-- Loop thru ALL PitBull Frames...
 	for frame in PitBull4:IterateFrames() do
-		local unit = frame.unit
-		if unit and UnitIsUnit(unit, "player") then
+		if frame_represents_player(frame) then
 			-- ... but only force updates for frames representing the player
 			PitBull4_CastBarLatency:Update(frame)
 		end
 	end
-
-	end)
+end)
 
 function PitBull4_CastBarLatency:UNIT_SPELLCAST_START(event, unit, _, spell_id)
 	if unit ~= "player" then
@@ -68,19 +98,16 @@ function PitBull4_CastBarLatency:UNIT_SPELLCAST_START(event, unit, _, spell_id)
 	end
 
 	-- Try to determine GCD
-	local gcd_time = 0
-	if show_gcd and spell_id then
-		local info, duration = GetSpellCooldown(spell_id)
-		if type(info) == "table" then
-			duration = info.duration
-		end
-		if duration and duration > 0 and duration <= MAX_GCD_TIME then
-			gcd_time = duration
-		end
-	end
+	local gcd_time = get_safe_gcd_time(spell_id)
 
 	local name, _, _, new_start, new_end = UnitCastingInfo(unit)
-	if not name then
+	new_start, new_end = SafeNumber(new_start), SafeNumber(new_end)
+	if not IsValueAccessible(name) or not name or not new_start or not new_end or new_end <= new_start then
+		lag_time = 0
+		is_channel = nil
+		for frame in PitBull4:IterateFrames() do
+			self:ClearFrame(frame)
+		end
 		return
 	end
 
@@ -109,19 +136,16 @@ function PitBull4_CastBarLatency:UNIT_SPELLCAST_CHANNEL_START(event, unit, _, sp
 	end
 
 	-- Try to determine GCD
-	local gcd_time = 0
-	if show_gcd and spell_id then
-		local info, duration = GetSpellCooldown(spell_id)
-		if type(info) == "table" then
-			duration = info.duration
-		end
-		if duration and duration > 0 and duration <= MAX_GCD_TIME then
-			gcd_time = duration
-		end
-	end
+	local gcd_time = get_safe_gcd_time(spell_id)
 
 	local name, _, _, new_start, new_end = UnitChannelInfo(unit)
-	if not name then
+	new_start, new_end = SafeNumber(new_start), SafeNumber(new_end)
+	if not IsValueAccessible(name) or not name or not new_start or not new_end or new_end <= new_start then
+		lag_time = 0
+		is_channel = nil
+		for frame in PitBull4:IterateFrames() do
+			self:ClearFrame(frame)
+		end
 		return
 	end
 
@@ -191,8 +215,7 @@ function PitBull4_CastBarLatency:OnDisable()
 end
 
 function PitBull4_CastBarLatency:UpdateFrame(frame)
-	local unit = frame.unit
-	if not unit or not UnitIsUnit(unit, "player") then
+	if not frame_represents_player(frame) then
 		-- this frame does not represent the player so we remove ourselves
 		return self:ClearFrame(frame)
 	end

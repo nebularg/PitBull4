@@ -1,6 +1,7 @@
 
 local PitBull4 = _G.PitBull4
 local L = PitBull4.L
+local IsValueAccessible = PitBull4.Compat.IsValueAccessible
 
 -- CONSTANTS ----------------------------------------------------------------
 
@@ -52,6 +53,7 @@ function PitBull4_CombatText:ClearFrame(frame)
 	end
 
 	frame.CombatText.size_modifier = nil
+	frame.CombatText.is_example_text = nil
 	frame.CombatText = frame.CombatText:Delete()
 	return true
 end
@@ -77,8 +79,10 @@ function PitBull4_CombatText:UpdateFrame(frame)
 
 	if frame.force_show and not frame.guid then
 		font_string:SetText(EXAMPLE_TEXT)
-	elseif font_string:GetText() == EXAMPLE_TEXT then
+		font_string.is_example_text = true
+	elseif font_string.is_example_text then
 		font_string:SetText("")
+		font_string.is_example_text = nil
 	end
 
 	return created
@@ -86,7 +90,21 @@ end
 
 local frame_to_time = {}
 
-function PitBull4_CombatText:UNIT_COMBAT(_, unit, event, flags, amount, type)
+function PitBull4_CombatText:UNIT_COMBAT(_, unit, event, flags, amount, school_mask)
+	if not IsValueAccessible(unit) or not IsValueAccessible(event) then
+		return
+	end
+	if not IsValueAccessible(flags) then
+		flags = nil
+	end
+	if (event == "WOUND" or event == "HEAL" or event == "ENERGIZE") and not IsValueAccessible(amount) then
+		-- A readable outcome flag can still supply a localized label for a wound.
+		if event ~= "WOUND" or not CombatFeedbackText[flags] then
+			return
+		end
+		amount = nil
+	end
+
 	for frame in PitBull4:IterateFramesForUnitID(unit) do
 		local font_string = frame.CombatText
 		if font_string then
@@ -97,16 +115,18 @@ function PitBull4_CombatText:UNIT_COMBAT(_, unit, event, flags, amount, type)
 				size_modifier = BLOCK_SIZE_MODIFIER
 				text = CombatFeedbackText["IMMUNE"]
 			elseif event == "WOUND" then
-				if amount ~= 0 then
+				if amount and amount ~= 0 then
 					if flags == "CRITICAL" or flags == "CRUSHING" then
 						size_modifier = CRITICAL_HARM_SIZE_MODIFIER
 					elseif flags == "GLANCING" then
 						size_modifier = BLOCK_SIZE_MODIFIER
 					end
 
-					if UnitInParty(unit) or UnitInRaid(unit) then
+					local in_party = UnitInParty(unit)
+					local in_raid = UnitInRaid(unit)
+					if (IsValueAccessible(in_party) and in_party) or (IsValueAccessible(in_raid) and in_raid) then
 						r, g, b = 1, 0, 0
-					elseif type > 0 then
+					elseif IsValueAccessible(school_mask) and school_mask and school_mask > 0 then
 						r, g, b = 1, 1, 0
 					end
 
@@ -137,6 +157,7 @@ function PitBull4_CombatText:UNIT_COMBAT(_, unit, event, flags, amount, type)
 			end
 
 			font_string:SetText(text)
+				font_string.is_example_text = nil
 			font_string.size_modifier = size_modifier
 			local font, size = self:GetFont(frame)
 			font_string:SetFont(font, size * size_modifier, "OUTLINE")

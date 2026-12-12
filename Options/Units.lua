@@ -463,8 +463,22 @@ function PitBull4.Options.get_unit_options()
 			return t
 		end,
 		get = get,
-		set = set_with_update,
+		set = set_with_refresh_layout,
 		disabled = disabled,
+		width = 'double',
+	}
+
+	unit_args.soft_target_fallback = {
+		name = "Display soft enemy when no target is selected",
+		desc = "Use Blizzard action targeting when no hard target exists.",
+		type = 'toggle',
+		order = next_order(),
+		get = function() return get_unit_db().soft_target_fallback == true end,
+		set = set_with_refresh_layout,
+		disabled = disabled,
+		hidden = function()
+			return not PitBull4.supports_soft_target_fallback or get_unit_db().unit ~= "target"
+		end,
 		width = 'double',
 	}
 
